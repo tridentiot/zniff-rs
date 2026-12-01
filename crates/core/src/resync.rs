@@ -35,8 +35,8 @@ const RECORD_HEADER: usize = 13;
 /// How far to search for a boundary before giving up.
 pub const DEFAULT_WINDOW: u64 = 1 << 20;
 
-/// .NET ticks for the year 2000 and 2100, bounding a plausible capture time.
-const TICKS_2000: i64 = 630_822_816_000_000_000;
+/// .NET ticks from the Unix epoch (including relative captures) through 2100.
+const TICKS_1970: i64 = 621_355_968_000_000_000;
 const TICKS_2100: i64 = 662_479_488_000_000_000;
 
 /// A record header read from the trace.
@@ -84,7 +84,7 @@ pub fn read_record(
 
     let raw_ticks = i64::from_le_bytes(head[0..8].try_into().unwrap());
     let ticks = raw_ticks & 0x3FFF_FFFF_FFFF_FFFF;
-    if !(TICKS_2000..=TICKS_2100).contains(&ticks) {
+    if !(TICKS_1970..=TICKS_2100).contains(&ticks) {
         return Ok(None);
     }
 
