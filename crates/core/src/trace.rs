@@ -116,6 +116,13 @@ impl TraceFrame {
         header.value("SequenceNumber").or_else(|| header.value("Properties2.SequenceNumber"))
     }
 
+    /// The trailing FCS: one byte up to 40k, a CRC-16 above.
+    pub fn fcs(&self) -> Option<u16> {
+        let len = if self.speed > 1 { 2 } else { 1 };
+        let tail = self.mpdu.len().checked_sub(len)?;
+        Some(self.mpdu[tail..].iter().fold(0, |acc, &b| acc << 8 | b as u16))
+    }
+
     /// True when this frame acknowledges another.
     pub fn is_ack(&self) -> bool {
         self.header.as_ref().is_some_and(|h| h.is_ack)

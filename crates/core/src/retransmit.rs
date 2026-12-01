@@ -12,6 +12,10 @@
 //! value each sender used matters, which makes this a small amount of
 //! state and independent of timing.
 //!
+//! A routed frame keeps its source and sequence number across every hop,
+//! but each hop changes the header and so the FCS. A retry is therefore a
+//! repeat of the sequence number and the FCS together.
+//!
 //! This applies to singlecasts alone. Only a singlecast is acknowledged,
 //! so only a singlecast is retransmitted — G.9959 8.1.5.1.4.2 has the ACK
 //! request subfield ignored on every other MPDU type. Explorer frames and
@@ -50,13 +54,20 @@ struct Sender {
     source: u16,
 }
 
-/// The last sequence number a sender used, and how many times.
+/// One distinct transmission of the last sequence number a sender used.
 #[derive(Debug, Clone, Copy)]
+struct Sent {
+    fcs: Option<u16>,
+    attempt: u32,
+    /// The first frame that carried this sequence number and FCS.
+    original: FrameId,
+}
+
+/// The last sequence number a sender used, and each transmission of it.
+#[derive(Debug, Clone)]
 struct LastSent {
     sequence: u8,
-    attempt: u32,
-    /// The first frame that carried this sequence number.
-    original: FrameId,
+    sent: Vec<Sent>,
 }
 
 /// Tracks the sequence number each sender last used.
@@ -91,14 +102,26 @@ impl RetransmitTracker {
         let sender = Sender { home_id, source: source as u16 };
         let sequence = sequence as u8;
 
-        let (attempt, original) = match self.last.get(&sender) {
-            // The sender repeated itself, so this is a retry of whatever
-            // first carried the sequence number.
-            Some(last) if last.sequence == sequence => (last.attempt + 1, last.original),
-            // A new sequence number: a new MPDU, and its own original.
-            _ => (0, id),
+        let fcs = frame.fcs();
+        let last = self.last.entry(sender).or_insert_with(|| LastSent { sequence, sent: Vec::new() });
+        // A new sequence number is a new MPDU, so earlier transmissions
+        // no longer matter.
+        if last.sequence != sequence {
+            last.sequence = sequence;
+            last.sent.clear();
+        }
+
+        let (attempt, original) = match last.sent.iter_mut().find(|t| t.fcs == fcs) {
+            // The same bytes again: a retry of the first such frame.
+            Some(t) => {
+                t.attempt += 1;
+                (t.attempt, t.original)
+            }
+            None => {
+                last.sent.push(Sent { fcs, attempt: 0, original: id });
+                (0, id)
+            }
         };
-        self.last.insert(sender, LastSent { sequence, attempt, original });
 
         Retransmission {
             attempt,
@@ -330,5 +353,23 @@ mod tests {
         assert_eq!(t.observe(&bare, (0, 0)).attempt, 0);
         // And they leave no state behind.
         assert_eq!(t.senders(), 0);
+    }
+
+    #[test]
+    fn routed_hops_are_not_retransmissions() {
+        let with_fcs = |fcs: u8| {
+            let mut f = frame_typed(0, 1, 2, 3, 5, false, Some(22));
+            f.speed = 1;
+            f.mpdu = vec![0, fcs];
+            f
+        };
+        let mut tracker = RetransmitTracker::new();
+        // The same MPDU forwarded: same sequence number, new FCS each hop.
+        assert_eq!(tracker.observe(&with_fcs(0xA1), (0, 0)).attempt, 0);
+        assert_eq!(tracker.observe(&with_fcs(0xB2), (0, 1)).attempt, 0);
+        // The first hop heard again is a real repeat, even after the second.
+        let again = tracker.observe(&with_fcs(0xA1), (0, 2));
+        assert_eq!(again.attempt, 1);
+        assert_eq!(again.original, Some((0, 0)));
     }
 }
