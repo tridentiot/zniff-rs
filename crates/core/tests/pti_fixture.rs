@@ -93,7 +93,7 @@ fn radio_fields_match_reference_decoder() {
         );
         assert_eq!(
             frame.region.to_string(),
-            oracle_field(line, "freq="),
+            pti::region_for(oracle_field(line, "freq=").parse().unwrap()).to_string(),
             "region mismatch at frame {i}"
         );
         assert_eq!(

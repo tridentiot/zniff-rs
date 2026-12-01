@@ -534,6 +534,8 @@ tbody tr.selected td { font-weight: 600; }
 
 .tree li > .k { color: var(--muted); }
 .tree li > .v { font-family: var(--mono); font-size: 12px; text-align: right; }
+.cc:hover,
+.cmd:hover,
 .tree li:hover { background: color-mix(in srgb, var(--blue) 14%, transparent); }
 
 /* Navy rather than the blue accent: at this size the blue falls below the

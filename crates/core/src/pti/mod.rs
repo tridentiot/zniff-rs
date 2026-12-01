@@ -16,6 +16,23 @@ use serde::{
 
 pub use speed::speed_for;
 
+/// Convert a PTI region id to the frequency code used by FrameDefinition.xml.
+pub fn region_for(region: u8) -> u8 {
+    match region {
+        0x01 => 0,
+        0x02 => 1,
+        0x03 => 2,
+        0x04 => 3,
+        0x05 => 8,
+        0x06 => 9,
+        0x07 => 10,
+        0x08 => 26,
+        0x09 => 27,
+        0x0A => 28,
+        other => other,
+    }
+}
+
 /// Bracket preamble introducing a PTI record.
 const PREAMBLE: u8 = 0x5B; // '['
 /// Bracket postamble terminating a PTI record.
@@ -55,7 +72,7 @@ pub enum Direction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PtiFrame {
     pub direction: Direction,
-    /// Region id, as encoded by PTI (not [`crate::types::Region`]).
+    /// Region code used by FrameDefinition.xml.
     pub region: u8,
     pub channel: u8,
     /// 0 = 9.6k, 1 = 40k, 2 = 100k, 3 = Long Range.
@@ -109,7 +126,7 @@ pub fn split_records(payload: &[u8]) -> Vec<&[u8]> {
 /// diagnostic record, an aborted transmission, or another protocol.
 pub fn parse_record(data: &[u8]) -> Option<PtiFrame> {
     let before = match data.first()? {
-        2 => DCH_LENGTH_VER2 + 1,
+        0 | 2 => DCH_LENGTH_VER2 + 1,
         3 => DCH_LENGTH_VER3 + 1,
         _ => return None,
     };
@@ -155,7 +172,7 @@ pub fn parse_record(data: &[u8]) -> Option<PtiFrame> {
         let frame_length = if speed == 3 { 4 } else { 3 };
         return Some(PtiFrame {
             direction,
-            region,
+            region: region_for(region),
             channel,
             speed,
             rssi,
@@ -174,7 +191,7 @@ pub fn parse_record(data: &[u8]) -> Option<PtiFrame> {
 
     Some(PtiFrame {
         direction,
-        region,
+        region: region_for(region),
         channel,
         speed,
         rssi,

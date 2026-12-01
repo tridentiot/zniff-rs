@@ -97,7 +97,7 @@ fn matches_term(term: &Term, frame: &TraceFrame, retransmission: u32) -> bool {
         }
         Term::CrcOk(want) => frame.crc_ok() == *want,
         Term::Text(needle) => {
-            frame.header_text().to_ascii_lowercase().contains(needle)
+            frame.data_text().to_ascii_lowercase().contains(needle)
                 || frame.application_summary().to_ascii_lowercase().contains(needle)
                 || frame
                     .home_id()
