@@ -242,7 +242,6 @@ SPDX-FileCopyrightText: Silicon Laboratories Inc. https://www.silabs.com
     <Param Order="5" Name="ExtendedHeaderBody" Text="Extended Header Body" Type="HEX" Bits="8" SizeRef="Properties5.ExtendedHeaderBodyLength" OptRef="Properties3.ExtendedHeaderPresent"/>
     <Validation ParamName="Properties1.HeaderType" ParamHexValue="0x01"/>
     <Validation ParamName="Properties1.Routed" ParamHexValue="0x01"/>
-    <Validation ParamName="Properties3.Direction" ParamHexValue="0x00"/>
     <Validation ParamName="Properties3.RoutedAcknowledge" ParamHexValue="0x00"/>
     <Validation ParamName="Properties3.RoutedError" ParamHexValue="0x00"/>
     <Destination>
@@ -275,7 +274,6 @@ SPDX-FileCopyrightText: Silicon Laboratories Inc. https://www.silabs.com
     </Param>
     <Param Order="6" Name="Extension" Text="Extension" Type="HEX" Bits="8" SizeRef="Properties6.ExtensionLength" OptRef="Properties2.Extended"/>
     <Validation ParamName="Properties1.HeaderType" ParamHexValue="0x08"/>
-    <Validation ParamName="Properties3.Direction" ParamHexValue="0x00"/>
     <Validation ParamName="Properties3.RoutedAcknowledge" ParamHexValue="0x00"/>
     <Validation ParamName="Properties3.RoutedError" ParamHexValue="0x00"/>
     <Destination>

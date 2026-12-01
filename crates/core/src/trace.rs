@@ -75,12 +75,45 @@ impl TraceFrame {
         self.header.as_ref().map_or("Unknown", |h| h.header_text.as_str())
     }
 
+    /// Transmitter and receiver of this hop, for a routed frame.
+    ///
+    /// The repeater list is kept in the order the original frame travels, so
+    /// a frame heading back to the origin walks it in reverse.
+    pub fn hop(&self) -> Option<(u64, u64)> {
+        let header = self.header.as_ref()?;
+        if !header.is_routed {
+            return None;
+        }
+        let count = header.value("Properties4.Repeaters")? as usize;
+        let hop = header.value("Properties4.Hops")? as usize;
+        let list = header.value("Repeater").unwrap_or(0);
+        let repeater = |i: usize| (list >> (8 * (count - 1 - i))) & 0xFF;
+        let returning = header.value("Properties3.Direction") == Some(1);
+        let node = |i: usize| if returning { repeater(count - 1 - i) } else { repeater(i) };
+        if hop > count || count > 8 {
+            return None;
+        }
+        let from = if hop == 0 { self.source()? } else { node(hop - 1) };
+        let to = if hop == count { self.destination()? } else { node(hop) };
+        Some((from, to))
+    }
+
+    /// Frame type with the hop appended for routed frames, e.g.
+    /// `Routed Singlecast (1->2)`.
+    pub fn data_text(&self) -> String {
+        match self.hop() {
+            Some((from, to)) => format!("{} ({from}->{to})", self.header_text()),
+            None => self.header_text().to_string(),
+        }
+    }
+
     /// Sequence number from the MPDU header, when the layout carries one.
     ///
-    /// A 4-bit field, so it wraps every 15 frames: the value alone does
-    /// not identify a transmission.
+    /// Four bits in two-channel frames and eight bits in three-channel and
+    /// Long Range frames; the value alone does not identify a transmission.
     pub fn sequence_number(&self) -> Option<u64> {
-        self.header.as_ref()?.value("Properties2.SequenceNumber")
+        let header = self.header.as_ref()?;
+        header.value("SequenceNumber").or_else(|| header.value("Properties2.SequenceNumber"))
     }
 
     /// True when this frame acknowledges another.
@@ -109,6 +142,27 @@ impl TraceFrame {
         matches!(self.header_key(), Some(60..=63)) || self.beam_count.is_some()
     }
 
+    /// True when this frame is a single beam fragment, as opposed to a
+    /// beam start or stop marker.
+    fn is_beam_fragment(&self) -> bool {
+        matches!(self.header_key(), Some(60 | 63))
+    }
+
+    /// Fold `next` into this frame when both are fragments of one beam.
+    fn absorb_beam(&mut self, next: &TraceFrame) -> bool {
+        let same = self.is_beam_fragment()
+            && next.is_beam_fragment()
+            && self.direction == next.direction
+            && self.channel == next.channel
+            && self.speed == next.speed
+            && self.region == next.region;
+        if same {
+            let total = self.beam_count.unwrap_or(1).saturating_add(next.beam_count.unwrap_or(1));
+            self.beam_count = Some(total);
+        }
+        same
+    }
+
     /// Text for the Application column.
     ///
     /// Follows the desktop Zniffer's converter: beams report their
@@ -120,7 +174,7 @@ impl TraceFrame {
             // Beam, and Long Range beam, carry a repetition count. The
             // start and stop markers have nothing to say.
             Some(60) | Some(63) => {
-                format!("WakeUp Beam({})", self.beam_count.unwrap_or(1))
+                format!("BEAM({})", self.beam_count.unwrap_or(1))
             }
             Some(61) | Some(62) => String::new(),
             // Routed acknowledge, in its three header variants.
@@ -274,8 +328,9 @@ pub(crate) fn build_frame(
     }
 }
 
-/// Decode one PTI frame and append it to the trace.
-fn push(
+/// Decode one PTI frame and append it to the trace, folding consecutive
+/// beam fragments into one frame.
+pub(crate) fn push(
     frames: &mut Vec<TraceFrame>,
     previous: &mut Option<i64>,
     definitions: &Definitions,
@@ -285,7 +340,13 @@ fn push(
     let delta_ms = previous.map_or(0, |p| time_ms - p);
     *previous = Some(time_ms);
     let index = frames.len() + 1;
-    frames.push(build_frame(definitions, index, time_ms, delta_ms, frame));
+    let frame = build_frame(definitions, index, time_ms, delta_ms, frame);
+    if let Some(last) = frames.last_mut() {
+        if last.absorb_beam(&frame) {
+            return;
+        }
+    }
+    frames.push(frame);
 }
 
 /// The XML definitions, parsed once and reused across traces.
@@ -349,11 +410,11 @@ mod tests {
 
     #[test]
     fn beams_report_their_repetition_count() {
-        assert_eq!(frame_with(Some(60), Some(7)).application_summary(), "WakeUp Beam(7)");
+        assert_eq!(frame_with(Some(60), Some(7)).application_summary(), "BEAM(7)");
         // Long Range beams too.
-        assert_eq!(frame_with(Some(63), Some(2)).application_summary(), "WakeUp Beam(2)");
+        assert_eq!(frame_with(Some(63), Some(2)).application_summary(), "BEAM(2)");
         // A beam with no counter is still one beam.
-        assert_eq!(frame_with(Some(60), None).application_summary(), "WakeUp Beam(1)");
+        assert_eq!(frame_with(Some(60), None).application_summary(), "BEAM(1)");
         // Start and stop markers say nothing.
         assert_eq!(frame_with(Some(61), Some(3)).application_summary(), "");
         assert_eq!(frame_with(Some(62), Some(3)).application_summary(), "");
@@ -385,5 +446,52 @@ mod tests {
     #[test]
     fn rejects_a_non_zlf_file() {
         assert!(Trace::parse(&[0u8; 16]).is_err());
+    }
+
+    #[test]
+    fn consecutive_beam_fragments_compact() {
+        let mut a = frame_with(Some(60), None);
+        assert!(a.absorb_beam(&frame_with(Some(60), None)));
+        assert!(a.absorb_beam(&frame_with(Some(60), Some(3))));
+        assert_eq!(a.application_summary(), "BEAM(5)");
+        assert!(!a.absorb_beam(&frame_with(Some(13), None)));
+        assert!(!a.absorb_beam(&frame_with(Some(61), None)));
+    }
+
+    fn routed(properties3: u8, properties4: u8) -> TraceFrame {
+        routed_with(properties3, properties4, &[])
+    }
+
+    fn routed_with(properties3: u8, properties4: u8, payload: &[u8]) -> TraceFrame {
+        let mut mpdu = vec![1, 2, 3, 4, 1, 0x81, 0, 0, 4, properties3, properties4, 2, 3];
+        mpdu.extend_from_slice(payload);
+        mpdu[7] = mpdu.len() as u8 + 1;
+        mpdu.push(mpdu.iter().fold(0xFF, |a, b| a ^ b));
+        let pti = pti::PtiFrame {
+            direction: Direction::Rx,
+            region: 0,
+            channel: 0,
+            speed: 1,
+            rssi: 0,
+            beam_count: None,
+            mpdu,
+        };
+        build_frame(&Definitions::load(), 1, 0, 0, pti)
+    }
+
+    #[test]
+    fn routed_frames_name_their_hop() {
+        assert_eq!(routed(0x00, 0x20).data_text(), "Routed Singlecast (1->2)");
+        assert_eq!(routed(0x00, 0x22).data_text(), "Routed Singlecast (3->4)");
+        // Heading back, the repeaters are walked in reverse.
+        assert_eq!(routed(0x03, 0x21).data_text(), "Routed Ack (3->2)");
+    }
+
+    #[test]
+    fn routed_response_carries_its_application() {
+        // Heading back, not an ack, not an error.
+        let frame = routed_with(0x01, 0x21, &[0x25, 0x01, 0xFF]);
+        assert_eq!(frame.data_text(), "Routed Singlecast (3->2)");
+        assert_eq!(frame.application_summary(), "Switch Binary Set");
     }
 }

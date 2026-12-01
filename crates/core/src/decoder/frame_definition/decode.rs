@@ -246,6 +246,10 @@ pub fn decode_header(
         return Err(DecodeError::TooShort);
     }
 
+    if mpdu[0] == BEAM_MARKER && mpdu.len() <= 4 {
+        return decode_beam(fd, mpdu, speed);
+    }
+
     let base_key = if speed == 3 { 2 } else { fd.base_header_key_for_region(region) };
     let base = fd.base_header(base_key).ok_or(DecodeError::UnknownBaseHeader(base_key))?;
 
@@ -310,6 +314,37 @@ pub fn decode_header(
         params,
         payload_offset: bit.div_ceil(8),
         crc_ok,
+    })
+}
+
+/// Marker byte opening a wake-up beam fragment.
+const BEAM_MARKER: u8 = 0x55;
+
+/// Decode a beam fragment, which has no base header and no checksum.
+fn decode_beam(fd: &FrameDefinition, mpdu: &[u8], speed: u8) -> Result<DecodedHeader, DecodeError> {
+    let header = fd.header(if speed == 3 { 63 } else { 60 }).ok_or(DecodeError::NoMatchingHeader)?;
+    let mut params: Vec<DecodedParam> = Vec::new();
+    let mut bit = 0usize;
+    let mut sorted: Vec<&Param> = header.params.iter().collect();
+    sorted.sort_by_key(|p| p.order);
+    for param in sorted {
+        let Some(decoded) = decode_param(fd, mpdu, param, bit, &params) else {
+            break;
+        };
+        bit += decoded.span.bits;
+        params.push(decoded);
+    }
+    Ok(DecodedHeader {
+        header_key: header.key,
+        header_name: header.name.clone(),
+        header_text: header.text.clone(),
+        is_ack: header.is_ack,
+        is_routed: header.is_routed,
+        is_multicast: header.is_multicast,
+        is_error: header.is_error,
+        params,
+        payload_offset: bit.div_ceil(8),
+        crc_ok: false,
     })
 }
 
@@ -391,5 +426,17 @@ mod tests {
     fn rejects_short_frames() {
         let fd = FrameDefinition::load().unwrap();
         assert!(matches!(decode_header(&fd, &[0x01], 1, 2), Err(DecodeError::TooShort)));
+    }
+}
+
+#[cfg(test)]
+mod beam_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_a_beam_fragment() {
+        let fd = FrameDefinition::load().unwrap();
+        let h = decode_header(&fd, &[0x55, 0x03, 0xD3], 0, 1).unwrap();
+        assert_eq!(h.header_key, 60);
     }
 }

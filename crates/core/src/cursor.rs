@@ -17,7 +17,7 @@ use crate::source::TraceSource;
 use crate::trace::{
     Definitions,
     TraceFrame,
-    build_frame,
+    push,
 };
 use crate::zlf::ZLF_HEADER_SIZE;
 use crate::zlf::types::ApiType;
@@ -371,16 +371,7 @@ impl<S: TraceSource> TraceCursor<S> {
         match rec.api_type {
             ApiType::Pti | ApiType::PtiDiagnostic => {
                 for frame in pti::parse_payload(&payload) {
-                    let delta = previous.map_or(0, |p| time_ms - p);
-                    *previous = Some(time_ms);
-                    let index = frames.len() + 1;
-                    frames.push(build_frame(
-                        &self.definitions,
-                        index,
-                        time_ms,
-                        delta,
-                        frame,
-                    ));
+                    push(frames, previous, &self.definitions, time_ms, frame);
                 }
             }
             ApiType::Zniffer => {
@@ -392,14 +383,11 @@ impl<S: TraceSource> TraceCursor<S> {
                     if let crate::zniffer_parser::ParserResult::ValidFrame { frame } =
                         parser.parse(*byte)
                     {
-                        let delta = previous.map_or(0, |p| time_ms - p);
-                        *previous = Some(time_ms);
-                        let index = frames.len() + 1;
-                        frames.push(build_frame(
+                        push(
+                            frames,
+                            previous,
                             &self.definitions,
-                            index,
                             time_ms,
-                            delta,
                             pti::PtiFrame {
                                 direction: if rec.is_outcome {
                                     pti::Direction::Tx
@@ -413,7 +401,7 @@ impl<S: TraceSource> TraceCursor<S> {
                                 beam_count: None,
                                 mpdu: frame.payload,
                             },
-                        ));
+                        );
                     }
                 }
             }
@@ -458,6 +446,34 @@ mod tests {
         assert_eq!(w.frames.len(), 10);
         assert_eq!(w.frames[0].header_text(), "Explorer Autoinclusion");
         assert!(w.next_offset.is_some());
+    }
+
+    #[test]
+    fn reads_relative_time_pti_trace() {
+        let payload = hex::decode("5b42000000000000000000000000f8eaf524e20005002e00ff2100fa4000000000000000000127d39c0110005e989f557a85598e5a8772736c8625d792f900070006515d").unwrap();
+        let mut writer = crate::zlf::ZlfWriter::new(Vec::new(), "").unwrap();
+        writer
+            .write_record(
+                crate::zlf::Timestamp::from_unix_millis(387),
+                false,
+                0,
+                ApiType::Pti,
+                &payload,
+            )
+            .unwrap();
+        let bytes = writer.into_inner();
+        let mut cursor = TraceCursor::new(SliceSource::new(&bytes), Definitions::load()).unwrap();
+        let first = cursor.first_record().unwrap().expect("first record");
+        assert_eq!(first, ZLF_HEADER_SIZE as u64);
+        let window = cursor.frames_at(first, 250).unwrap();
+        assert_eq!(window.frames.len(), 1);
+        assert_eq!(window.frames[0].time_ms, 387);
+        assert_eq!(window.frames[0].region, 10);
+        assert!(window.frames[0].header.as_ref().unwrap().header_name.ends_with("24"));
+        assert!(window.frames[0].crc_ok());
+        assert_eq!(window.frames[0].sequence_number(), Some(0));
+        assert_eq!(cursor.time_span().unwrap(), Some((387, 387)));
+        assert!(window.next_offset.is_none());
     }
 
     #[test]

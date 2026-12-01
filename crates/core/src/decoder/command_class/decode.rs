@@ -328,6 +328,21 @@ fn decode_params(cmd: &Cmd, data: &[u8]) -> (Vec<DecodedParam>, usize) {
 /// Decode an application payload, where `payload[0]` is the command class and
 /// `payload[1]` the command.
 pub fn decode(zw: &ZwClasses, payload: &[u8]) -> Decoded {
+    // NOP is the one command that is a single byte, so it has no command
+    // byte to look up.
+    if payload == [0x00] {
+        return Decoded::Command(Box::new(DecodedCommand {
+            class_key: 0x00,
+            class_name: "COMMAND_CLASS_NO_OPERATION".to_string(),
+            class_help: "Command Class No Operation".to_string(),
+            class_version: 1,
+            cmd_key: 0x00,
+            cmd_name: "NOP".to_string(),
+            cmd_help: "NOP".to_string(),
+            params: Vec::new(),
+            remainder: Vec::new(),
+        }));
+    }
     if payload.len() < 2 {
         return Decoded::Raw { failure: DecodeFailure::Empty, bytes: payload.to_vec() };
     }
@@ -372,6 +387,11 @@ mod tests {
 
     fn classes() -> ZwClasses {
         ZwClasses::load().unwrap()
+    }
+
+    #[test]
+    fn decodes_nop() {
+        assert_eq!(decode(&classes(), &[0x00]).summary(), "NOP");
     }
 
     #[test]

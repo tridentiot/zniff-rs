@@ -67,6 +67,8 @@ interface AppHeading {
   class: string;
   version: number;
   command: string;
+  class_range: [number, number];
+  command_range: [number, number];
 }
 
 interface Detail {
@@ -557,8 +559,8 @@ function renderApplication(d: Detail): string {
   if (!h && d.application.length === 0) return "";
 
   const heading = h
-    ? `<p class="cc">${escape(h.class)} <span class="ver">ver.${h.version}</span></p>
-       <p class="cmd">${escape(h.command)}</p>`
+    ? `<p class="cc" data-start="${h.class_range[0]}" data-end="${h.class_range[1]}">${escape(h.class)} <span class="ver">ver.${h.version}</span></p>
+       <p class="cmd" data-start="${h.command_range[0]}" data-end="${h.command_range[1]}">${escape(h.command)}</p>`
     : "";
   return `<p class="section">Application</p>${heading}${renderTree(d.application)}`;
 }
@@ -604,7 +606,7 @@ async function showDetail(pos: number): Promise<void> {
 
   // Hovering a field highlights the bytes it came from.
   const hex = $<HTMLDivElement>("hex");
-  for (const li of els.detail.querySelectorAll<HTMLLIElement>("li[data-start]")) {
+  for (const li of els.detail.querySelectorAll<HTMLElement>("[data-start]")) {
     li.addEventListener("mouseenter", () => {
       hex.innerHTML = renderHex(d.hex, [Number(li.dataset.start), Number(li.dataset.end)]);
     });

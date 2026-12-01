@@ -99,7 +99,7 @@ impl Row {
             source: frame.source(),
             destination: frame.destination(),
             home_id: frame.home_id().map(|h| format!("{h:08X}")),
-            data: frame.header_text().to_string(),
+            data: frame.data_text(),
             application: frame.application_summary(),
             hex: hex::encode_upper(&frame.mpdu),
             crc_ok: frame.crc_ok(),
@@ -153,6 +153,9 @@ struct AppHeading {
     version: u8,
     /// Command name with its key, e.g. `S2 Message Encapsulation (0x03)`.
     command: String,
+    /// Bytes of the class and of the command within the MPDU.
+    class_range: [usize; 2],
+    command_range: [usize; 2],
 }
 
 /// Everything shown for the selected frame.
@@ -440,11 +443,27 @@ impl Trace {
             .get(frame_in_record)
             .ok_or_else(|| JsError::new("no such frame in that record"))?;
 
-        let header = frame
+        let mut header: Vec<DetailField> = frame
             .header
             .as_ref()
             .map(|h| h.params.iter().map(header_field).collect())
             .unwrap_or_default();
+        // The checksum closes the MPDU: one byte up to 40k, a CRC-16 above.
+        let fcs_len = if frame.speed > 1 { 2 } else { 1 };
+        if frame.header.is_some() && !frame.is_beam() && frame.mpdu.len() > fcs_len {
+            let start = frame.mpdu.len() - fcs_len;
+            header.push(DetailField {
+                name: "FCS".to_string(),
+                value: format!(
+                    "0x{}{}",
+                    hex::encode_upper(&frame.mpdu[start..]),
+                    if frame.crc_ok() { "" } else { " (invalid)" }
+                ),
+                start,
+                end: frame.mpdu.len(),
+                children: Vec::new(),
+            });
+        }
 
         // Command class fields are relative to the application payload,
         // but the hex view shows the whole MPDU.
@@ -469,6 +488,13 @@ impl Trace {
                         class: format!("{} (0x{:02X})", c.class_help, c.class_key),
                         version: c.class_version,
                         command: format!("{} (0x{:02X})", c.cmd_help, c.cmd_key),
+                        class_range: [payload_at, payload_at + 1],
+                        // NOP is a lone class byte, with no command byte.
+                        command_range: if c.class_key == 0 {
+                            [payload_at, payload_at + 1]
+                        } else {
+                            [payload_at + 1, payload_at + 2]
+                        },
                     })
                 }
                 _ => None,
